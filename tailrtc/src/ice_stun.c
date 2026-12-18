@@ -1,6 +1,11 @@
 #include "tailrtc_internal.h"
 
+#include <stdlib.h>
 #include <string.h>
+#if !defined(_WIN32)
+#include <netdb.h>
+#include <sys/select.h>
+#endif
 
 #define STUN_MAGIC_COOKIE 0x2112A442u
 #define STUN_FINGERPRINT_XOR 0x5354554Eu
@@ -636,4 +641,161 @@ int tailrtc_stun_build_binding_request(const char *remote_ufrag,
     wr_be32(out_buf + pos + 4, fp);
 
     return (int)total;
+}
+
+int tailrtc_stun_discover_srflx(tailrtc_t *rtc,
+                                char *out_ip,
+                                size_t out_ip_cap,
+                                uint16_t *out_port)
+{
+    if (!rtc || !out_ip || out_ip_cap < 16 || !out_port) {
+        return -1;
+    }
+    out_ip[0] = '\0';
+    *out_port = 0;
+
+    if (rtc->stun_server_count == 0 || !tailrtc_sock_is_valid(rtc->sock)) {
+        return -1;
+    }
+
+    uint8_t tx_ids[4][12];
+    size_t sent_count = 0;
+
+    for (size_t i = 0; i < rtc->stun_server_count && i < 4; i++) {
+        const char *spec = rtc->stun_servers[i];
+        const char *colon = strrchr(spec, ':');
+        char host[128];
+        char port_str[16];
+        if (colon && colon > spec && (size_t)(colon - spec) < sizeof(host)) {
+            size_t hlen = (size_t)(colon - spec);
+            memcpy(host, spec, hlen);
+            host[hlen] = '\0';
+            size_t plen = strlen(colon + 1);
+            if (plen == 0 || plen >= sizeof(port_str)) {
+                continue;
+            }
+            memcpy(port_str, colon + 1, plen + 1);
+        } else {
+            size_t hlen = strlen(spec);
+            if (hlen == 0 || hlen >= sizeof(host)) {
+                continue;
+            }
+            memcpy(host, spec, hlen + 1);
+            memcpy(port_str, "3478", 5);
+        }
+
+        struct addrinfo hints;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_DGRAM;
+
+        struct addrinfo *res = NULL;
+        if (getaddrinfo(host, port_str, &hints, &res) != 0 || !res) {
+            continue;
+        }
+
+        struct sockaddr_storage raw;
+        memset(&raw, 0, sizeof(raw));
+        memcpy(&raw, res->ai_addr, (size_t)res->ai_addrlen);
+        freeaddrinfo(res);
+
+        struct sockaddr_storage dest;
+        socklen_t dest_len = 0;
+        if (tailrtc_normalize_peer_addr(rtc, &raw, &dest, &dest_len) != 0) {
+            continue;
+        }
+
+        if (tailrtc_random_bytes(tx_ids[sent_count], 12) != 0) {
+            continue;
+        }
+        uint8_t req[20];
+        wr_be16(req + 0, STUN_METHOD_BINDING_REQUEST);
+        wr_be16(req + 2, 0);
+        wr_be32(req + 4, STUN_MAGIC_COOKIE);
+        memcpy(req + 8, tx_ids[sent_count], 12);
+
+        if (tailrtc_sendto(rtc->sock, req, sizeof(req), 0,
+                           (const struct sockaddr *)&dest, dest_len) == (ssize_t)sizeof(req)) {
+            sent_count++;
+        }
+    }
+
+    if (sent_count == 0) {
+        return -1;
+    }
+
+    uint64_t deadline = tailrtc_now_ms() + 350u;
+    for (;;) {
+        uint64_t now = tailrtc_now_ms();
+        if (now >= deadline) {
+            break;
+        }
+        uint64_t rem_ms = deadline - now;
+        struct timeval tv;
+        tv.tv_sec = (long)(rem_ms / 1000u);
+        tv.tv_usec = (long)((rem_ms % 1000u) * 1000u);
+
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(rtc->sock, &rfds);
+        int nfds = 0;
+#if !defined(_WIN32)
+        nfds = rtc->sock + 1;
+#endif
+        int r = select(nfds, &rfds, NULL, NULL, &tv);
+        if (r <= 0) {
+            break;
+        }
+
+        uint8_t buf[1500];
+        struct sockaddr_storage from;
+        socklen_t from_len = (socklen_t)sizeof(from);
+        ssize_t n = tailrtc_recvfrom(rtc->sock, buf, sizeof(buf), 0,
+                                     (struct sockaddr *)&from, &from_len);
+        if (n < 20) {
+            continue;
+        }
+        uint16_t mtype = rd_be16(buf + 0);
+        uint16_t mlen = rd_be16(buf + 2);
+        uint32_t cookie = rd_be32(buf + 4);
+        if (mtype != STUN_METHOD_BINDING_RESPONSE || cookie != STUN_MAGIC_COOKIE ||
+            (size_t)(20u + mlen) > (size_t)n) {
+            continue;
+        }
+
+        int tx_ok = 0;
+        for (size_t i = 0; i < sent_count; i++) {
+            if (memcmp(buf + 8, tx_ids[i], 12) == 0) {
+                tx_ok = 1;
+                break;
+            }
+        }
+        if (!tx_ok) {
+            continue;
+        }
+
+        size_t pos = 20;
+        size_t end = 20u + (size_t)mlen;
+        while (pos + 4u <= end) {
+            uint16_t atype = rd_be16(buf + pos);
+            uint16_t alen = rd_be16(buf + pos + 2);
+            size_t aval = pos + 4u;
+            if (aval + alen > end) {
+                break;
+            }
+            if (atype == STUN_ATTR_XOR_MAPPED_ADDRESS && alen >= 8u && buf[aval + 1] == 0x01u) {
+                uint16_t xport = (uint16_t)(rd_be16(buf + aval + 2) ^ (uint16_t)(STUN_MAGIC_COOKIE >> 16));
+                uint32_t xip = rd_be32(buf + aval + 4) ^ STUN_MAGIC_COOKIE;
+                struct in_addr addr4;
+                addr4.s_addr = htonl(xip);
+                if (xport > 0 && inet_ntop(AF_INET, &addr4, out_ip, (socklen_t)out_ip_cap) != NULL) {
+                    *out_port = xport;
+                    return 0;
+                }
+            }
+            pos = aval + (((size_t)alen + 3u) & ~3u);
+        }
+    }
+
+    return -1;
 }

@@ -367,6 +367,32 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
         }
     }
 
+    const char *stun_env = getenv("TAILREMOTE_STUN_SERVERS");
+    if (stun_env && stun_env[0] != '\0') {
+        const char *p = stun_env;
+        while (*p && rtc->stun_server_count < 4) {
+            while (*p == ' ' || *p == ',' || *p == '\t') {
+                p++;
+            }
+            if (!*p) {
+                break;
+            }
+            const char *start = p;
+            while (*p && *p != ',' && *p != ' ' && *p != '\t') {
+                p++;
+            }
+            size_t len = (size_t)(p - start);
+            if (len > 0) {
+                if (len >= sizeof(rtc->stun_servers[0])) {
+                    len = sizeof(rtc->stun_servers[0]) - 1;
+                }
+                memcpy(rtc->stun_servers[rtc->stun_server_count], start, len);
+                rtc->stun_servers[rtc->stun_server_count][len] = '\0';
+                rtc->stun_server_count++;
+            }
+        }
+    }
+
     return rtc;
 }
 
@@ -432,6 +458,29 @@ void tailrtc_set_tailscale_only(tailrtc_t *rtc, int enabled)
     int v = enabled ? 1 : 0;
     rtc->config.tailscale_only = v;
     atomic_store_explicit(&rtc->tailscale_only, v, memory_order_release);
+}
+
+void tailrtc_set_stun_servers(tailrtc_t *rtc, const char *const *servers, size_t count)
+{
+    if (!rtc) {
+        return;
+    }
+    rtc->stun_server_count = 0;
+    if (!servers || count == 0) {
+        return;
+    }
+    for (size_t i = 0; i < count && rtc->stun_server_count < 4; i++) {
+        if (!servers[i] || servers[i][0] == '\0') {
+            continue;
+        }
+        size_t len = strlen(servers[i]);
+        if (len >= sizeof(rtc->stun_servers[0])) {
+            len = sizeof(rtc->stun_servers[0]) - 1;
+        }
+        memcpy(rtc->stun_servers[rtc->stun_server_count], servers[i], len);
+        rtc->stun_servers[rtc->stun_server_count][len] = '\0';
+        rtc->stun_server_count++;
+    }
 }
 
 void tailrtc_set_bitrate_limits(tailrtc_t *rtc, uint32_t min_bps, uint32_t max_bps)
@@ -562,6 +611,10 @@ int tailrtc_handle_offer(tailrtc_t *rtc,
         return -4;
     }
 
+    if (!tailscale_only && rtc->stun_server_count > 0) {
+        (void)tailrtc_stun_discover_srflx(rtc, rtc->srflx_ip, sizeof(rtc->srflx_ip), &rtc->srflx_port);
+    }
+
     tailrtc_sdp_answer_params_t ap;
     memset(&ap, 0, sizeof(ap));
     ap.offer = &rtc->offer;
@@ -578,6 +631,8 @@ int tailrtc_handle_offer(tailrtc_t *rtc,
     ap.local_port = rtc->local_port;
     ap.host_ips = host_ips;
     ap.host_ip_count = host_ip_count;
+    ap.srflx_ip = rtc->srflx_ip[0] ? rtc->srflx_ip : NULL;
+    ap.srflx_port = rtc->srflx_port;
 
     if (tailrtc_sdp_generate_answer(&ap, answer_buf, answer_cap) != 0) {
         return -5;
@@ -664,6 +719,8 @@ int tailrtc_renegotiate_offer(tailrtc_t *rtc,
     ap.local_port = rtc->local_port;
     ap.host_ips = host_ips;
     ap.host_ip_count = host_ip_count;
+    ap.srflx_ip = rtc->srflx_ip[0] ? rtc->srflx_ip : NULL;
+    ap.srflx_port = rtc->srflx_port;
 
     if (tailrtc_sdp_generate_answer(&ap, answer_buf, answer_cap) != 0) {
         return -5;

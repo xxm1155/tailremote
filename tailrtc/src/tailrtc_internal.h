@@ -144,6 +144,8 @@ typedef struct tailrtc_sdp_answer_params_s {
     uint16_t local_port;
     const char *const *host_ips;
     size_t host_ip_count;
+    const char *srflx_ip;
+    uint16_t srflx_port;
 } tailrtc_sdp_answer_params_t;
 
 int tailrtc_sdp_parse_offer(const char *sdp, tailrtc_sdp_offer_t *out);
@@ -203,6 +205,11 @@ int tailrtc_stun_build_binding_request(const char *remote_ufrag,
                                        const uint8_t tx_id[12],
                                        uint8_t *out_buf,
                                        size_t out_cap);
+
+int tailrtc_stun_discover_srflx(tailrtc_t *rtc,
+                                char *out_ip,
+                                size_t out_ip_cap,
+                                uint16_t *out_port);
 
 /* ---- DTLS ---- */
 #define TAILRTC_SRTP_AES128_CM_HMAC_SHA1_80 0x0001u
@@ -458,6 +465,11 @@ struct tailrtc_s {
     int wake_pipe[2];
 #endif
     _Atomic int tailscale_only;
+
+    char stun_servers[4][128];
+    size_t stun_server_count;
+    char srflx_ip[64];
+    uint16_t srflx_port;
 
     char local_ufrag[16];
     char local_pwd[32];

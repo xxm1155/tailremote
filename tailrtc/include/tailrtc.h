@@ -104,6 +104,12 @@ void tailrtc_set_preferred_codec(tailrtc_t *rtc, const char *codec);
 void tailrtc_set_tailscale_only(tailrtc_t *rtc, int enabled);
 
 /*
+ * Configures STUN servers ("host:port", up to 4) for server-reflexive (srflx)
+ * NAT traversal candidate discovery before calling tailrtc_handle_offer().
+ */
+void tailrtc_set_stun_servers(tailrtc_t *rtc, const char *const *servers, size_t count);
+
+/*
  * Updates BWE bitrate bounds (thread-safe). Pass 0 for min_bps to keep default (300 kbps).
  */
 void tailrtc_set_bitrate_limits(tailrtc_t *rtc, uint32_t min_bps, uint32_t max_bps);

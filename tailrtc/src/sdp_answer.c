@@ -70,6 +70,35 @@ static int append_fmt(char *buf, size_t cap, size_t *pos, const char *fmt, ...)
     return 0;
 }
 
+static int emit_candidates(char *out_buf, size_t out_cap, size_t *pos,
+                           const tailrtc_sdp_answer_params_t *params, uint16_t port)
+{
+    for (size_t c = 0; c < params->host_ip_count; c++) {
+        if (!params->host_ips[c] || params->host_ips[c][0] == '\0') {
+            continue;
+        }
+        uint32_t prio = 2122260223u - (uint32_t)(c * 256u);
+        if (append_fmt(out_buf, out_cap, pos,
+                       "a=candidate:%zu 1 udp %u %s %u typ host generation 0\r\n",
+                       c + 1,
+                       (unsigned)prio,
+                       params->host_ips[c],
+                       (unsigned)port) != 0) {
+            return -1;
+        }
+    }
+    if (params->srflx_ip && params->srflx_ip[0] != '\0' && params->srflx_port > 0) {
+        if (append_fmt(out_buf, out_cap, pos,
+                       "a=candidate:srflx1 1 udp 1694498815 %s %u typ srflx raddr 0.0.0.0 rport %u generation 0\r\n",
+                       params->srflx_ip,
+                       (unsigned)params->srflx_port,
+                       (unsigned)port) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 int tailrtc_sdp_generate_answer(const tailrtc_sdp_answer_params_t *params,
                                 char *out_buf,
                                 size_t out_cap)
@@ -304,19 +333,8 @@ int tailrtc_sdp_generate_answer(const tailrtc_sdp_answer_params_t *params,
             }
             if (!emitted_candidates) {
                 emitted_candidates = 1;
-                for (size_t c = 0; c < params->host_ip_count; c++) {
-                    if (!params->host_ips[c] || params->host_ips[c][0] == '\0') {
-                        continue;
-                    }
-                    uint32_t prio = 2122260223u - (uint32_t)(c * 256u);
-                    if (append_fmt(out_buf, out_cap, &pos,
-                                   "a=candidate:%zu 1 udp %u %s %u typ host generation 0\r\n",
-                                   c + 1,
-                                   (unsigned)prio,
-                                   params->host_ips[c],
-                                   (unsigned)params->local_port) != 0) {
-                        return -1;
-                    }
+                if (emit_candidates(out_buf, out_cap, &pos, params, params->local_port) != 0) {
+                    return -1;
                 }
             }
             if (append_fmt(out_buf, out_cap, &pos, "a=end-of-candidates\r\n") != 0) {
@@ -362,19 +380,8 @@ int tailrtc_sdp_generate_answer(const tailrtc_sdp_answer_params_t *params,
             }
             if (!emitted_candidates) {
                 emitted_candidates = 1;
-                for (size_t c = 0; c < params->host_ip_count; c++) {
-                    if (!params->host_ips[c] || params->host_ips[c][0] == '\0') {
-                        continue;
-                    }
-                    uint32_t prio = 2122260223u - (uint32_t)(c * 256u);
-                    if (append_fmt(out_buf, out_cap, &pos,
-                                   "a=candidate:%zu 1 udp %u %s %u typ host generation 0\r\n",
-                                   c + 1,
-                                   (unsigned)prio,
-                                   params->host_ips[c],
-                                   (unsigned)answer_port) != 0) {
-                        return -1;
-                    }
+                if (emit_candidates(out_buf, out_cap, &pos, params, answer_port) != 0) {
+                    return -1;
                 }
             }
             if (append_fmt(out_buf, out_cap, &pos, "a=end-of-candidates\r\n") != 0) {
@@ -424,19 +431,8 @@ int tailrtc_sdp_generate_answer(const tailrtc_sdp_answer_params_t *params,
             }
             if (!emitted_candidates) {
                 emitted_candidates = 1;
-                for (size_t c = 0; c < params->host_ip_count; c++) {
-                    if (!params->host_ips[c] || params->host_ips[c][0] == '\0') {
-                        continue;
-                    }
-                    uint32_t prio = 2122260223u - (uint32_t)(c * 256u);
-                    if (append_fmt(out_buf, out_cap, &pos,
-                                   "a=candidate:%zu 1 udp %u %s %u typ host generation 0\r\n",
-                                   c + 1,
-                                   (unsigned)prio,
-                                   params->host_ips[c],
-                                   (unsigned)answer_port) != 0) {
-                        return -1;
-                    }
+                if (emit_candidates(out_buf, out_cap, &pos, params, answer_port) != 0) {
+                    return -1;
                 }
             }
             if (append_fmt(out_buf, out_cap, &pos, "a=end-of-candidates\r\n") != 0) {
@@ -468,19 +464,8 @@ int tailrtc_sdp_generate_answer(const tailrtc_sdp_answer_params_t *params,
             }
             if (!emitted_candidates) {
                 emitted_candidates = 1;
-                for (size_t c = 0; c < params->host_ip_count; c++) {
-                    if (!params->host_ips[c] || params->host_ips[c][0] == '\0') {
-                        continue;
-                    }
-                    uint32_t prio = 2122260223u - (uint32_t)(c * 256u);
-                    if (append_fmt(out_buf, out_cap, &pos,
-                                   "a=candidate:%zu 1 udp %u %s %u typ host generation 0\r\n",
-                                   c + 1,
-                                   (unsigned)prio,
-                                   params->host_ips[c],
-                                   (unsigned)answer_port) != 0) {
-                        return -1;
-                    }
+                if (emit_candidates(out_buf, out_cap, &pos, params, answer_port) != 0) {
+                    return -1;
                 }
             }
             if (append_fmt(out_buf, out_cap, &pos, "a=end-of-candidates\r\n") != 0) {
